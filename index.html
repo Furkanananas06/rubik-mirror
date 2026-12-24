@@ -1177,8 +1177,21 @@
       return '?';
     }
 
-    // Whole-frame colorful cluster detector to check if a real Rubik's cube is actually visible
-    // Prevents phantom moves when user is NOT holding a cube!
+    // Reject human face/hand skin tones using standard YCbCr chrominance mask
+    function isSkinTone(r, g, b) {
+      const y  =  0.299 * r + 0.587 * g + 0.114 * b;
+      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+      if (y < 45) return false;
+      // Only treat as skin if saturation is moderate (real Rubik red/orange stickers are more vivid!)
+      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+      const sat = max === 0 ? 0 : (max - min) / max;
+      if (sat > 0.68) return false;
+      return cb >= 77 && cb <= 129 && cr >= 131 && cr <= 175;
+    }
+
+    // Whole-frame cube detector with skin-tone rejection + pinhole camera distance (cm)
+    // Standard 3x3 Rubik's cube side = 5.7 cm, typical mobile horizontal FOV ~ 62°
     function detectCubeBox(data, PW, PH) {
       const STEP = 4;
       let sumX = 0, sumY = 0, cnt = 0;
@@ -1189,9 +1202,14 @@
         for (let x = 6; x < PW - 6; x += STEP) {
           const p = (y * PW + x) * 4;
           const r = data[p], g = data[p+1], b = data[p+2];
-          const chroma = Math.max(r,g,b) - Math.min(r,g,b);
-          // Count clearly saturated Rubik sticker pixels (exclude dull gray walls)
-          if (chroma > 48) {
+          // Skip face/hand skin pixels completely!
+          if (isSkinTone(r, g, b)) continue;
+
+          const max = Math.max(r, g, b), min = Math.min(r, g, b);
+          const chroma = max - min;
+          const sat = max === 0 ? 0 : chroma / max;
+          // Require vividly saturated Rubik plastic colors (ignores walls, skin, wooden tables)
+          if (chroma > 58 && sat > 0.34) {
             const c = classifyColor(r, g, b);
             if (c !== '?' && c !== 'W') {
               colorCounts[c]++;
@@ -1207,15 +1225,38 @@
 
       const distinctColors = Object.values(colorCounts).filter(v => v >= 3).length;
       const boxW = maxX - minX, boxH = maxY - minY;
-      // Require meaningful cluster of colorful pixels (at least 18 samples, >=1 hue, reasonable size)
-      const present = cnt >= 18 && boxW >= 18 && boxH >= 18 && boxW <= PW * 0.92 && boxH <= PH * 0.92 && distinctColors >= 1;
-      if (!present) return { present: false, cx: 0.5, cy: 0.5, size: 0.54, distinctColors, cnt };
+      const sidePx = Math.max(boxW, boxH);
+      const present = cnt >= 24 && boxW >= 18 && boxH >= 18 && boxW <= PW * 0.90 && boxH <= PH * 0.90 && distinctColors >= 1;
+      if (!present) return { present: false, cx: 0.5, cy: 0.5, size: 0.52, distinctColors, cnt, distCm: 0 };
+
+      // Pinhole distance estimation: focal length for ~62 deg horizontal FOV
+      const focalPx = (PW / 2) / Math.tan((31 * Math.PI) / 180);
+      const distCm = Math.round(Math.max(8, Math.min(180, (5.7 * focalPx) / Math.max(12, sidePx))));
 
       const cx = (sumX / cnt) / PW;
       const cy = (sumY / cnt) / PH;
-      const estSize = Math.max(0.28, Math.min(0.72, (Math.max(boxW, boxH) * 0.92) / Math.min(PW, PH)));
-      return { present: true, cx, cy, size: estSize, distinctColors, cnt };
+      const estSize = Math.max(0.26, Math.min(0.72, (sidePx * 0.92) / Math.min(PW, PH)));
+      return { present: true, cx, cy, size: estSize, distinctColors, cnt, distCm };
     }
+
+    // 5-frame temporal majority filter per sticker to prevent glare/flicker random colors!
+    const cellVotes = Array.from({ length: 9 }, () => []);
+    function smoothCellColor(idx, code) {
+      const buf = cellVotes[idx];
+      buf.push(code);
+      if (buf.length > 5) buf.shift();
+      const freq = {};
+      let best = code, bestN = 0;
+      for (const c of buf) {
+        if (c === '?') continue;
+        freq[c] = (freq[c] || 0) + 1;
+        if (freq[c] > bestN) { bestN = freq[c]; best = c; }
+      }
+      return bestN >= 2 ? best : code;
+    }
+
+    let motionStreak = { key: '', count: 0, dir: 1 };
+    let lastDistCm = 0;
 
     let cubePresent = false;
     let cubePresenceFrames = 0;
@@ -1381,7 +1422,11 @@
           for (let y = sy; y < sy + sh; y++) {
             for (let x = sx; x < sx + sw; x++) {
               const idx = y*PW + x, p = idx*4;
-              sr += data[p]; sg += data[p+1]; sb += data[p+2]; cnt++;
+              const pr = data[p], pg = data[p+1], pb = data[p+2];
+              // Skip pure white specular plastic glare if possible
+              if (!(pr > 242 && pg > 242 && pb > 242)) {
+                sr += pr; sg += pg; sb += pb; cnt++;
+              }
               if (prevGray && x>0 && x<PW-1 && y>0 && y<PH-1) {
                 const it = gray[idx] - prevGray[idx];
                 diff += Math.abs(it);
@@ -1390,10 +1435,11 @@
               }
             }
           }
-          const code = classifyColor(sr/Math.max(1,cnt), sg/Math.max(1,cnt), sb/Math.max(1,cnt));
+          const rawCode = cnt > 0 ? classifyColor(sr/cnt, sg/cnt, sb/cnt) : 'W';
+          const code = smoothCellColor(r * 3 + c, rawCode);
           obsCodes.push(code);
           camCells[r*3+c].style.backgroundColor = COLOR_HEX[code] || '#334155';
-          rowFlow[r] += (diff/Math.max(1,cnt))/3; colFlow[c] += (diff/Math.max(1,cnt))/3;
+          rowFlow[r] += (diff/Math.max(1,sw*sh))/3; colFlow[c] += (diff/Math.max(1,sw*sh))/3;
           rowDX[r] += gxW/Math.max(1,cnt); colDY[c] += gyW/Math.max(1,cnt);
         }
       }
@@ -1433,20 +1479,23 @@
       // Only a tiny subtle status indicator when tracking is locked.
       overlayCtx.clearRect(0, 0, ow, oh);
       const pillEl = document.getElementById('liveMovePill');
+      lastDistCm = det.distCm || 0;
       if (cubePresent) {
-        if (pillEl.textContent === 'Hamle: —') pillEl.textContent = 'AI İzliyor';
+        pillEl.textContent = lastDistCm > 0 ? `Küp • ~${lastDistCm} cm` : 'AI İzliyor';
       } else {
         pillEl.textContent = 'Küp bekleniyor';
       }
 
       // 4. Sensor Fusion + Instant Partial Turn + Memory Depth Verification
+      // Subtract global camera-shake baseline (middle row/col median) so holding still = ZERO phantom turns!
+      const globalShake = Math.min(rowFlow[1], colFlow[1]) * 0.85;
       const sens = Number(document.getElementById('sensitivitySlider').value);
-      const thresh = 28 - sens * 0.22;
+      const thresh = 38 - sens * 0.22; // Firm anti-jitter threshold
       const fused = [
-        { k:'U', s: rowFlow[0] + handVotes.U*7.5, d: handVotes.U>0.4 ? handDrift.U : rowDX[0], inv:false },
-        { k:'D', s: rowFlow[2] + handVotes.D*7.5, d: handVotes.D>0.4 ? handDrift.D : rowDX[2], inv:true },
-        { k:'L', s: colFlow[0] + handVotes.L*7.5, d: handVotes.L>0.4 ? handDrift.L : colDY[0], inv:false },
-        { k:'R', s: colFlow[2] + handVotes.R*7.5, d: handVotes.R>0.4 ? handDrift.R : colDY[2], inv:true }
+        { k:'U', s: Math.max(0, rowFlow[0] - globalShake) + handVotes.U*5.5, d: handVotes.U>0.55 ? handDrift.U : rowDX[0], inv:false },
+        { k:'D', s: Math.max(0, rowFlow[2] - globalShake) + handVotes.D*5.5, d: handVotes.D>0.55 ? handDrift.D : rowDX[2], inv:true },
+        { k:'L', s: Math.max(0, colFlow[0] - globalShake) + handVotes.L*5.5, d: handVotes.L>0.55 ? handDrift.L : colDY[0], inv:false },
+        { k:'R', s: Math.max(0, colFlow[2] - globalShake) + handVotes.R*5.5, d: handVotes.R>0.55 ? handDrift.R : colDY[2], inv:true }
       ];
       const np = (v) => Math.min(100, Math.round((v / Math.max(8, thresh * 1.35)) * 100));
       document.getElementById('barU').style.width = `${np(fused[0].s)}%`;
@@ -1459,19 +1508,31 @@
       const curMatch = countFrontMatch(cubeMemory.F, obsCodes);
       document.getElementById('matchBadge').textContent = `Eşleşme: ${curMatch}/9`;
 
-      if (cubePresent && !isAnimating && top.s > thresh * 0.55) {
+      if (cubePresent && !isAnimating && top.s > thresh * 0.72) {
         const dir = top.d >= 0 ? 1 : -1;
         const mSign = top.inv ? -dir : dir;
-        setPartialTurn(top.k, Math.max(-60, Math.min(60, (top.s / (thresh*1.25)) * 45 * mSign)));
-        if (top.s > thresh && tStart - lastMoveTime > 260) {
+        if (motionStreak.key === top.k && motionStreak.dir === mSign) {
+          motionStreak.count++;
+        } else {
+          motionStreak = { key: top.k, count: 1, dir: mSign };
+        }
+        // Only tilt 3D cube after >= 2 consistent frames (no tremor jitter!)
+        if (motionStreak.count >= 2) {
+          setPartialTurn(top.k, Math.max(-58, Math.min(58, (top.s / (thresh*1.3)) * 44 * mSign)));
+        }
+        // Only commit a full 90° move after >= 3 consistent frames + strong impulse
+        if (motionStreak.count >= 3 && top.s > thresh && tStart - lastMoveTime > 380) {
           lastMoveTime = tStart;
+          motionStreak = { key: '', count: 0, dir: 1 };
           const mv = mSign > 0 ? top.k : INV_MOVE[top.k];
-          document.getElementById('liveMovePill').textContent = `Hamle: ${mv}`;
+          document.getElementById('liveMovePill').textContent = `Hamle: ${mv} • ~${lastDistCm}cm`;
           clearPartialTurn();
           queueMove(mv, true, 100);
         }
         if (partialReleaseTimer) clearTimeout(partialReleaseTimer);
-        partialReleaseTimer = setTimeout(() => { if (partialState) clearPartialTurn(); }, 220);
+        partialReleaseTimer = setTimeout(() => { if (partialState) clearPartialTurn(); motionStreak.count = 0; }, 220);
+      } else {
+        motionStreak.count = Math.max(0, motionStreak.count - 1);
       }
 
       // Color-Memory Depth Verification (when cube settles and color differs from memory!)

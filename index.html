@@ -1,0 +1,1462 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>RubikMirror 3D Pro — Hafızalı &amp; Derinlikli AI Küp Takibi</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #060911;
+      color: #f1f5f9;
+      overflow-x: hidden;
+      min-height: 100vh;
+    }
+    .glass {
+      background: rgba(13, 20, 36, 0.84);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    #cubeCanvasWrap { touch-action: none; cursor: grab; }
+    #cubeCanvasWrap:active { cursor: grabbing; }
+    #videoEl { transform: scaleX(-1); }
+    #videoEl.back-cam { transform: none; }
+    .move-btn { transition: transform 0.06s ease, background-color 0.12s ease; }
+    .move-btn:active { transform: scale(0.92); }
+    .scrollbar-none::-webkit-scrollbar { display: none; }
+    .scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .live-dot { animation: pulse-dot 1.2s ease-in-out infinite; }
+    input[type="range"] { accent-color: #38bdf8; }
+  </style>
+</head>
+<body class="bg-[#060911] text-slate-100">
+  <div id="toastWrap" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none w-[92%] max-w-sm"></div>
+
+  <div class="max-w-5xl mx-auto px-3 py-3 md:px-5 md:py-4 flex flex-col gap-3">
+    <!-- Top Header -->
+    <header class="glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 via-indigo-500 to-emerald-400 flex items-center justify-center shrink-0 shadow-lg shadow-sky-500/25">
+          <i data-lucide="brain-circuit" class="w-5 h-5 text-white"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <h1 class="text-sm md:text-base font-bold leading-tight tracking-tight truncate">RubikMirror 3D Pro</h1>
+            <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 shrink-0">HAFIZA + DEPTH</span>
+          </div>
+          <div class="flex items-center gap-1.5 text-[11px] text-slate-400">
+            <span id="statusDot" class="w-2 h-2 rounded-full bg-slate-500 inline-block"></span>
+            <span id="statusText" class="truncate">Hazır — 54 renk hafızada</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btnAudioToggle" title="Ses Efektleri" class="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-300">
+          <i data-lucide="volume-2" class="w-4 h-4"></i>
+        </button>
+        <button id="btnResetAll" class="px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-xs font-medium text-slate-200 flex items-center gap-1.5">
+          <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+          <span>Sıfırla</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Primary Responsive Layout -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+
+      <!-- Left / Top: Camera + Hand AI + Optical Flow + Depth Memory Matcher -->
+      <section class="lg:col-span-5 glass rounded-2xl overflow-hidden flex flex-col">
+        <div class="px-3.5 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <i data-lucide="scan-eye" class="w-4 h-4 text-sky-400"></i>
+            <span class="text-xs font-semibold tracking-wide text-slate-200 uppercase">Canlı Kamera &amp; El AI</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span id="latencyBadge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">0 ms</span>
+            <span id="fpsBadge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300">0 FPS</span>
+          </div>
+        </div>
+
+        <div class="relative w-full aspect-[4/3] sm:aspect-[16/10] lg:aspect-[4/3] bg-slate-950 overflow-hidden select-none">
+          <video id="videoEl" playsinline autoplay muted class="w-full h-full object-cover hidden"></video>
+          <canvas id="overlayCanvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+
+          <div id="cameraPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center p-5 text-center bg-gradient-to-b from-slate-900/95 to-slate-950">
+            <div class="w-12 h-12 rounded-2xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center mb-3">
+              <i data-lucide="hand" class="w-6 h-6 text-sky-400"></i>
+            </div>
+            <p class="text-sm font-semibold text-slate-100 mb-1">Sıfırdan Akıllı Takip</p>
+            <p id="cameraFallbackMsg" class="text-xs text-slate-400 max-w-xs leading-relaxed mb-4">
+              6 yüzü tek tek göstermene gerek yok. Motor tüm 54 rengi hafızada tutar; parmak hareketini ve ön yüz renk değişimini <strong>Depth Search</strong> ile anlık eşleştirir.
+            </p>
+            <button id="btnStartCamHero" class="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 font-semibold text-xs flex items-center gap-2 shadow-lg shadow-sky-500/25 transition">
+              <i data-lucide="video" class="w-4 h-4"></i>
+              <span>Kamerayı ve AI Motorunu Başlat</span>
+            </button>
+          </div>
+
+          <div id="liveMovePill" class="hidden absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-slate-950/85 border border-sky-400/40 text-xs font-semibold text-sky-300 backdrop-blur-sm">
+            Hamle: —
+          </div>
+          <div id="aiEngineBadge" class="hidden absolute top-2.5 right-2.5 px-2 py-1 rounded-lg bg-slate-950/85 border border-emerald-400/40 text-[10px] font-medium text-emerald-300 flex items-center gap-1.5 backdrop-blur-sm">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 live-dot"></span>
+            <span id="aiEngineLabel">Optik Akış</span>
+          </div>
+          <div id="depthBadge" class="hidden absolute bottom-2 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/80 border border-slate-700/70 text-[10px] font-mono text-amber-300">
+            Depth: Oto (6)
+          </div>
+          <div id="matchBadge" class="hidden absolute bottom-2 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/80 border border-slate-700/70 text-[10px] font-mono text-emerald-300">
+            Eşleşme: 9/9
+          </div>
+        </div>
+
+        <div class="p-3 flex flex-col gap-2.5 border-t border-slate-800/80">
+          <div class="grid grid-cols-3 gap-2">
+            <button id="btnToggleCam" class="px-2.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-300 text-xs font-semibold flex items-center justify-center gap-1.5">
+              <i data-lucide="video" class="w-3.5 h-3.5"></i>
+              <span id="btnToggleCamLabel">Başlat</span>
+            </button>
+            <button id="btnFlipCam" class="px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5">
+              <i data-lucide="switch-camera" class="w-3.5 h-3.5"></i>
+              <span>Kamera Çevir</span>
+            </button>
+            <button id="btnZeroLock" class="px-2.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
+              <i data-lucide="crosshair" class="w-3.5 h-3.5"></i>
+              <span>Sıfırla &amp; Kilitle</span>
+            </button>
+          </div>
+
+          <!-- Merkez Renkten Otomatik Yüz Tanıma & 3D Yön Senkronu -->
+          <div class="bg-slate-900/85 rounded-xl p-2.5 border border-slate-800/90 flex flex-col gap-2">
+            <div class="flex items-center justify-between text-[10px]">
+              <span class="text-slate-300 font-semibold uppercase tracking-wider">Oto Yüz Tarama (Merkez Renkten)</span>
+              <span id="scanCountBadge" class="font-mono text-sky-400">0/3+ Tarandı</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btnAutoScanFace" class="flex-1 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-xs font-semibold text-emerald-200 flex items-center justify-center gap-1.5 transition active:scale-95">
+                <i data-lucide="scan-line" class="w-3.5 h-3.5"></i>
+                <span>Bu Yüzü Oto Tara</span>
+              </button>
+              <div id="centerFacePill" class="px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700/80 text-[11px] font-mono text-slate-300 shrink-0">
+                Merkez: —
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button id="btnScanF" class="py-1 rounded-md bg-slate-800/80 hover:bg-emerald-500/20 border border-slate-700/70 text-[10px] font-medium text-emerald-300 transition">Ön (F)</button>
+              <button id="btnScanU" class="py-1 rounded-md bg-slate-800/80 hover:bg-sky-500/20 border border-slate-700/70 text-[10px] font-medium text-slate-100 transition">Üst (U)</button>
+              <button id="btnScanR" class="py-1 rounded-md bg-slate-800/80 hover:bg-rose-500/20 border border-slate-700/70 text-[10px] font-medium text-rose-300 transition">Sağ (R)</button>
+            </div>
+            <label class="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer pt-0.5">
+              <span>3D Küpü Elindeki Yüze Otomatik Döndür</span>
+              <input id="chkAutoOrient" type="checkbox" checked class="w-3.5 h-3.5 accent-sky-500" />
+            </label>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-[11px]">
+            <label class="flex items-center gap-2 bg-slate-900/75 rounded-xl px-2.5 py-2 border border-slate-800/80 cursor-pointer">
+              <input id="chkHandAI" type="checkbox" checked class="w-3.5 h-3.5 accent-sky-500" />
+              <span class="text-slate-200 truncate">MediaPipe El AI</span>
+            </label>
+            <label class="flex items-center gap-2 bg-slate-900/75 rounded-xl px-2.5 py-2 border border-slate-800/80 cursor-pointer">
+              <input id="chkDepthVerify" type="checkbox" checked class="w-3.5 h-3.5 accent-emerald-500" />
+              <span class="text-slate-200 truncate">Hafıza Renk Eşle</span>
+            </label>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 bg-slate-900/70 rounded-xl px-3 py-2 border border-slate-800/80">
+            <div class="flex items-center gap-2 flex-1">
+              <span class="text-[11px] text-slate-400 shrink-0">Hız</span>
+              <input id="sensitivitySlider" type="range" min="20" max="95" value="70" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer" />
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-[10px] text-slate-400">Depth:</span>
+              <select id="depthModeSelect" class="bg-slate-800 border border-slate-700 text-[11px] text-sky-300 font-mono rounded-lg px-1.5 py-0.5 outline-none">
+                <option value="auto" selected>Oto (1–6)</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+                <option value="6">6 (Worker)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Dual Matrix Comparison: Camera Reading vs Internal Memory -->
+          <div class="grid grid-cols-12 gap-2 items-center pt-0.5">
+            <div class="col-span-4 flex flex-col items-center">
+              <span class="text-[10px] text-slate-400 mb-1 uppercase tracking-wider">Kamera Ön</span>
+              <div id="miniCamGrid" class="grid grid-cols-3 gap-1 p-1.5 rounded-xl bg-slate-950 border border-slate-800"></div>
+            </div>
+            <div class="col-span-4 flex flex-col items-center">
+              <span class="text-[10px] text-emerald-400 mb-1 uppercase tracking-wider">Hafıza Ön</span>
+              <div id="miniMemGrid" class="grid grid-cols-3 gap-1 p-1.5 rounded-xl bg-slate-950 border border-emerald-500/30"></div>
+            </div>
+            <div class="col-span-4 flex flex-col gap-1 text-[10px] font-mono">
+              <span class="text-slate-400 uppercase tracking-wider text-center mb-0.5">Füzyon</span>
+              <div class="flex items-center gap-1.5"><span class="w-3 text-slate-400">U</span><div class="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="barU" class="h-full bg-white" style="width:0%"></div></div></div>
+              <div class="flex items-center gap-1.5"><span class="w-3 text-slate-400">D</span><div class="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="barD" class="h-full bg-yellow-400" style="width:0%"></div></div></div>
+              <div class="flex items-center gap-1.5"><span class="w-3 text-slate-400">L</span><div class="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="barL" class="h-full bg-orange-400" style="width:0%"></div></div></div>
+              <div class="flex items-center gap-1.5"><span class="w-3 text-slate-400">R</span><div class="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="barR" class="h-full bg-red-500" style="width:0%"></div></div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right / Bottom: 3D Simulation + 54-Sticker Memory Inspector -->
+      <section class="lg:col-span-7 glass rounded-2xl overflow-hidden flex flex-col">
+        <div class="px-3.5 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <i data-lucide="boxes" class="w-4 h-4 text-emerald-400"></i>
+            <span class="text-xs font-semibold tracking-wide text-slate-200 uppercase">3D Küp &amp; 54-Renk Hafıza</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="depthSolverStat" class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-400/25">Çözücü: Hazır</span>
+            <span id="moveCountBadge" class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-800/90 text-slate-300">0 Hamle</span>
+            <button id="btnResetView" class="text-[11px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/70">Açıyı Düzelt</button>
+          </div>
+        </div>
+
+        <div id="cubeCanvasWrap" class="relative w-full h-[290px] sm:h-[330px] lg:flex-1 lg:min-h-[360px] bg-gradient-to-b from-slate-900 via-[#0c1222] to-[#060911] overflow-hidden">
+          <div class="absolute top-2.5 right-2.5 flex items-center gap-1.5 pointer-events-none">
+            <span class="text-[10px] px-2 py-0.5 rounded-md bg-slate-950/75 border border-slate-700/60 text-slate-300">Ön: Yeşil • Üst: Beyaz • Sağ: Kırmızı</span>
+          </div>
+          <div class="absolute bottom-2.5 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-slate-950/70 border border-slate-700/60 text-[11px] text-slate-300 pointer-events-none whitespace-nowrap">
+            Sürükle: Döndür • Yakınlaştır
+          </div>
+          <div id="partialTurnBadge" class="hidden absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-xs font-semibold text-amber-300">
+            Kısmi: 0°
+          </div>
+        </div>
+
+        <div class="p-3 border-t border-slate-800/80 flex flex-col gap-2.5">
+          <!-- History Tape -->
+          <div class="flex items-center gap-2">
+            <span class="text-[10px] uppercase tracking-wider text-slate-400 shrink-0">Geçmiş</span>
+            <div id="historyTape" class="flex-1 flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5 min-h-[24px]">
+              <span class="text-xs text-slate-500 italic">Çözülmüş başlangıç (54 renk hafızada)</span>
+            </div>
+            <button id="btnUndo" disabled class="px-2.5 py-1 rounded-lg bg-slate-800/80 disabled:opacity-40 hover:bg-slate-700 border border-slate-700/70 text-[11px] font-medium text-slate-200 shrink-0 flex items-center gap-1">
+              <i data-lucide="undo-2" class="w-3 h-3"></i>
+              <span>Geri Al</span>
+            </button>
+          </div>
+
+          <!-- Partial Angle Live Preview -->
+          <div class="bg-slate-900/70 rounded-xl px-3 py-2 border border-slate-800/80 flex flex-wrap items-center gap-2.5">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[11px] text-slate-300 font-medium">Kısmi Açı:</span>
+              <select id="previewFaceSelect" class="bg-slate-800 border border-slate-700 text-xs text-slate-200 rounded-lg px-2 py-1 outline-none">
+                <option value="U">Üst (U)</option>
+                <option value="D">Alt (D)</option>
+                <option value="R">Sağ (R)</option>
+                <option value="L">Sol (L)</option>
+                <option value="F">Ön (F)</option>
+                <option value="B">Arka (B)</option>
+              </select>
+            </div>
+            <div class="flex items-center gap-2 flex-1 min-w-[140px]">
+              <input id="partialAngleSlider" type="range" min="-90" max="90" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer" />
+              <span id="partialAngleVal" class="text-[11px] font-mono text-amber-300 w-9 text-right">0°</span>
+            </div>
+            <button id="btnCommitPartial" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-300 text-[11px] font-semibold">Tamamla</button>
+          </div>
+
+          <!-- Move Buttons -->
+          <div class="grid grid-cols-6 gap-1.5">
+            <button data-move="U" class="move-btn py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-xs font-bold text-slate-100">U</button>
+            <button data-move="U'" class="move-btn py-2 rounded-xl bg-slate-800/60 hover:bg-slate-700 border border-slate-700/60 text-xs font-semibold text-slate-300">U'</button>
+            <button data-move="R" class="move-btn py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-xs font-bold text-red-400">R</button>
+            <button data-move="R'" class="move-btn py-2 rounded-xl bg-slate-800/60 hover:bg-slate-700 border border-slate-700/60 text-xs font-semibold text-red-300/80">R'</button>
+            <button data-move="F" class="move-btn py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-xs font-bold text-emerald-400">F</button>
+            <button data-move="F'" class="move-btn py-2 rounded-xl bg-slate-800/60 hover:bg-slate-700 border border-slate-700/60 text-xs font-semibold text-emerald-300/80">F'</button>
+
+            <button data-move="D" class="move-btn py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-xs font-bold text-yellow-300">D</button>
+            <button data-move="D'" class="move-btn py-2 rounded-xl bg-slate-800/60 hover:bg-slate-700 border border-slate-700/60 text-xs font-semibold text-yellow-200/80">D'</button>
+            <button data-move="L" class="move-btn py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-xs font-bold text-orange-400">L</button>
+            <button data-move="L'" class="move-btn py-2 rounded-xl bg-slate-800/60 hover:bg-slate-700 border border-slate-700/60 text-xs font-semibold text-orange-300/80">L'</button>
+            <button data-move="B" class="move-btn py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-xs font-bold text-blue-400">B</button>
+            <button data-move="B'" class="move-btn py-2 rounded-xl bg-slate-800/60 hover:bg-slate-700 border border-slate-700/60 text-xs font-semibold text-blue-300/80">B'</button>
+          </div>
+
+          <!-- Action Row -->
+          <div class="grid grid-cols-3 gap-2">
+            <button id="btnScramble" class="py-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200 text-xs font-semibold flex items-center justify-center gap-1.5">
+              <i data-lucide="shuffle" class="w-3.5 h-3.5"></i>
+              <span>Karıştır</span>
+            </button>
+            <button id="btnTestDepth" class="py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-200 text-xs font-semibold flex items-center justify-center gap-1.5">
+              <i data-lucide="search" class="w-3.5 h-3.5"></i>
+              <span>Depth Test</span>
+            </button>
+            <button id="btnSolveReset" class="py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5">
+              <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+              <span>Çözülmüş</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="glass rounded-2xl px-4 py-2.5 text-[11px] text-slate-400 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+      <span><strong class="text-slate-200">Hafıza &amp; Depth Motoru:</strong> 54 renk durumu her hamlede güncellenir. Kamera bir yüz değişimi gördüğünde hafızadan ileriye dönük hamle ağacı (BFS Depth Search) tarayarak en olası hamleyi doğrular.</span>
+      <span class="text-slate-500 shrink-0">GitHub Pages hazır</span>
+    </footer>
+  </div>
+
+  <canvas id="procCanvas" class="hidden"></canvas>
+
+  <script>
+    // =========================================================================
+    // 1. UI, TOAST & AUDIO
+    // =========================================================================
+    if (window.lucide) lucide.createIcons();
+    let soundEnabled = true, audioCtx = null;
+
+    function playClick(freq = 360, dur = 0.032, vol = 0.045) {
+      if (!soundEnabled) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        o.frequency.exponentialRampToValueAtTime(freq * 0.55, audioCtx.currentTime + dur);
+        g.gain.setValueAtTime(vol, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    function showToast(msg, type = 'info') {
+      const wrap = document.getElementById('toastWrap');
+      const el = document.createElement('div');
+      const pal = {
+        info: 'bg-slate-900/95 border-sky-400/40 text-sky-200',
+        success: 'bg-slate-900/95 border-emerald-400/40 text-emerald-200',
+        warn: 'bg-slate-900/95 border-amber-400/40 text-amber-200',
+        error: 'bg-slate-900/95 border-rose-400/40 text-rose-200'
+      };
+      el.className = `px-3.5 py-2 rounded-xl border text-xs font-medium shadow-xl transition-all duration-200 opacity-0 -translate-y-2 ${pal[type] || pal.info}`;
+      el.textContent = msg;
+      wrap.appendChild(el);
+      requestAnimationFrame(() => el.classList.remove('opacity-0', '-translate-y-2'));
+      setTimeout(() => { el.classList.add('opacity-0', '-translate-y-2'); setTimeout(() => el.remove(), 220); }, 2400);
+    }
+
+    function setStatus(text, state = 'idle') {
+      const dot = document.getElementById('statusDot');
+      document.getElementById('statusText').textContent = text;
+      dot.className = 'w-2 h-2 rounded-full inline-block ' + (
+        state === 'live' ? 'bg-emerald-400 live-dot' :
+        state === 'ai' ? 'bg-sky-400 live-dot' :
+        state === 'warn' ? 'bg-amber-400' :
+        state === 'error' ? 'bg-rose-400' : 'bg-slate-500'
+      );
+    }
+
+    const COLOR_HEX = { W: '#f8fafc', Y: '#facc15', G: '#22c55e', B: '#3b82f6', R: '#ef4444', O: '#f97316', '?': '#334155' };
+
+    const miniCamGrid = document.getElementById('miniCamGrid');
+    const miniMemGrid = document.getElementById('miniMemGrid');
+    const camCells = [], memCells = [];
+    for (let i = 0; i < 9; i++) {
+      const cc = document.createElement('div');
+      cc.className = 'w-5 h-5 rounded-sm bg-emerald-500/30 border border-slate-700/70 transition-colors duration-75';
+      miniCamGrid.appendChild(cc); camCells.push(cc);
+
+      const mc = document.createElement('div');
+      mc.className = 'w-5 h-5 rounded-sm bg-emerald-500 border border-emerald-300/40 transition-colors duration-75';
+      miniMemGrid.appendChild(mc); memCells.push(mc);
+    }
+
+    // =========================================================================
+    // 2. TRUE 54-STICKER CUBE MEMORY + BFS DEPTH SOLVER
+    //    Faces: U(0)=White, D(1)=Yellow, F(2)=Green, B(3)=Blue, L(4)=Orange, R(5)=Red
+    // =========================================================================
+    const ALL_MOVES = ['U', "U'", 'D', "D'", 'L', "L'", 'R', "R'", 'F', "F'", 'B', "B'"];
+    const INV_MOVE = { U:"U'","U'":'U', D:"D'","D'":'D', L:"L'","L'":'L', R:"R'","R'":'R', F:"F'","F'":'F', B:"B'","B'":'B' };
+
+    function createSolvedMemory() {
+      return {
+        U: Array(9).fill('W'),
+        D: Array(9).fill('Y'),
+        F: Array(9).fill('G'),
+        B: Array(9).fill('B'),
+        L: Array(9).fill('O'),
+        R: Array(9).fill('R')
+      };
+    }
+
+    function cloneMemory(m) {
+      return { U:[...m.U], D:[...m.D], F:[...m.F], B:[...m.B], L:[...m.L], R:[...m.R] };
+    }
+
+    function rotFaceCW(arr) {
+      return [arr[6], arr[3], arr[0], arr[7], arr[4], arr[1], arr[8], arr[5], arr[2]];
+    }
+
+    function applyMoveCW(state, face) {
+      const s = cloneMemory(state);
+      s[face] = rotFaceCW(s[face]);
+      let t;
+      if (face === 'U') {
+        t = [s.F[0], s.F[1], s.F[2]];
+        [s.F[0], s.F[1], s.F[2]] = [s.R[0], s.R[1], s.R[2]];
+        [s.R[0], s.R[1], s.R[2]] = [s.B[0], s.B[1], s.B[2]];
+        [s.B[0], s.B[1], s.B[2]] = [s.L[0], s.L[1], s.L[2]];
+        [s.L[0], s.L[1], s.L[2]] = t;
+      } else if (face === 'D') {
+        t = [s.F[6], s.F[7], s.F[8]];
+        [s.F[6], s.F[7], s.F[8]] = [s.L[6], s.L[7], s.L[8]];
+        [s.L[6], s.L[7], s.L[8]] = [s.B[6], s.B[7], s.B[8]];
+        [s.B[6], s.B[7], s.B[8]] = [s.R[6], s.R[7], s.R[8]];
+        [s.R[6], s.R[7], s.R[8]] = t;
+      } else if (face === 'F') {
+        t = [s.U[6], s.U[7], s.U[8]];
+        [s.U[6], s.U[7], s.U[8]] = [s.L[8], s.L[5], s.L[2]];
+        [s.L[8], s.L[5], s.L[2]] = [s.D[2], s.D[1], s.D[0]];
+        [s.D[2], s.D[1], s.D[0]] = [s.R[0], s.R[3], s.R[6]];
+        [s.R[0], s.R[3], s.R[6]] = t;
+      } else if (face === 'B') {
+        t = [s.U[0], s.U[1], s.U[2]];
+        [s.U[0], s.U[1], s.U[2]] = [s.R[2], s.R[5], s.R[8]];
+        [s.R[2], s.R[5], s.R[8]] = [s.D[8], s.D[7], s.D[6]];
+        [s.D[8], s.D[7], s.D[6]] = [s.L[6], s.L[3], s.L[0]];
+        [s.L[6], s.L[3], s.L[0]] = t;
+      } else if (face === 'R') {
+        t = [s.U[2], s.U[5], s.U[8]];
+        [s.U[2], s.U[5], s.U[8]] = [s.F[2], s.F[5], s.F[8]];
+        [s.F[2], s.F[5], s.F[8]] = [s.D[2], s.D[5], s.D[8]];
+        [s.D[2], s.D[5], s.D[8]] = [s.B[6], s.B[3], s.B[0]];
+        [s.B[6], s.B[3], s.B[0]] = t;
+      } else if (face === 'L') {
+        t = [s.U[0], s.U[3], s.U[6]];
+        [s.U[0], s.U[3], s.U[6]] = [s.B[8], s.B[5], s.B[2]];
+        [s.B[8], s.B[5], s.B[2]] = [s.D[0], s.D[3], s.D[6]];
+        [s.D[0], s.D[3], s.D[6]] = [s.F[0], s.F[3], s.F[6]];
+        [s.F[0], s.F[3], s.F[6]] = t;
+      }
+      return s;
+    }
+
+    function applyMoveToMemory(state, notation) {
+      const f = notation[0];
+      if (notation.length === 1) return applyMoveCW(state, f);
+      // 3x CW = 1x CCW
+      return applyMoveCW(applyMoveCW(applyMoveCW(state, f), f), f);
+    }
+
+    let cubeMemory = createSolvedMemory(); memVersion++; if (typeof workerCallbacks !== 'undefined') workerCallbacks.clear(); if (typeof workerBusy !== 'undefined') workerBusy = false;
+    let memVersion = 0;
+
+    function syncMemoryUI() {
+      for (let i = 0; i < 9; i++) {
+        memCells[i].style.backgroundColor = COLOR_HEX[cubeMemory.F[i]] || '#334155';
+      }
+    }
+    syncMemoryUI();
+
+    // Paint the 3D cubie stickers directly from cubeMemory (used after 3-face camera scan!)
+    function applyMemoryTo3DCube() {
+      // First snap any active partial turn / animation
+      if (partialState) clearPartialTurn();
+      activeAnim = null; isAnimating = false; moveQueue.length = 0;
+      buildCube(); // Reset cubie positions & rotations cleanly
+      for (const mesh of cubies) {
+        const x = Math.round(mesh.position.x);
+        const y = Math.round(mesh.position.y);
+        const z = Math.round(mesh.position.z);
+        // BoxGeometry material indices: 0:+X(R), 1:-X(L), 2:+Y(U), 3:-Y(D), 4:+Z(F), 5:-Z(B)
+        if (x === 1) {
+          const r = 1 - y, c = 1 - z;
+          mesh.material[0].color.setHex(THREE_HEX[cubeMemory.R[r * 3 + c]] ?? THREE_HEX.R);
+        }
+        if (x === -1) {
+          const r = 1 - y, c = z + 1;
+          mesh.material[1].color.setHex(THREE_HEX[cubeMemory.L[r * 3 + c]] ?? THREE_HEX.O);
+        }
+        if (y === 1) {
+          const r = z + 1, c = x + 1;
+          mesh.material[2].color.setHex(THREE_HEX[cubeMemory.U[r * 3 + c]] ?? THREE_HEX.W);
+        }
+        if (y === -1) {
+          const r = 1 - z, c = x + 1;
+          mesh.material[3].color.setHex(THREE_HEX[cubeMemory.D[r * 3 + c]] ?? THREE_HEX.Y);
+        }
+        if (z === 1) {
+          const r = 1 - y, c = x + 1;
+          mesh.material[4].color.setHex(THREE_HEX[cubeMemory.F[r * 3 + c]] ?? THREE_HEX.G);
+        }
+        if (z === -1) {
+          const r = 1 - y, c = 1 - x;
+          mesh.material[5].color.setHex(THREE_HEX[cubeMemory.B[r * 3 + c]] ?? THREE_HEX.B);
+        }
+      }
+      syncMemoryUI();
+    }
+
+    const CENTER_TO_FACE = { G: 'F', W: 'U', R: 'R', O: 'L', Y: 'D', B: 'B' };
+    const FACE_LABEL_TR = { F: 'Ön (Yeşil)', U: 'Üst (Beyaz)', R: 'Sağ (Kırmızı)', L: 'Sol (Turuncu)', D: 'Alt (Sarı)', B: 'Arka (Mavi)' };
+    const FACE_CAM_ANGLE = {
+      F: { yaw:  0.00, pitch:  0.14 },
+      R: { yaw:  1.57, pitch:  0.14 },
+      B: { yaw:  3.14, pitch:  0.14 },
+      L: { yaw: -1.57, pitch:  0.14 },
+      U: { yaw:  0.00, pitch:  1.18 },
+      D: { yaw:  0.00, pitch: -1.18 }
+    };
+
+    const scannedFaces = { F: false, U: false, R: false, L: false, D: false, B: false };
+    let lastCenterFace = null;
+    let centerStableCount = 0;
+
+    function orient3DToFace(face) {
+      const ang = FACE_CAM_ANGLE[face];
+      if (!ang || isDragging) return;
+      targetCamYaw = ang.yaw;
+      targetCamPitch = ang.pitch;
+    }
+
+    function autoScanCurrentFace() {
+      if (!camActive) {
+        showToast('Önce kamerayı başlatıp herhangi bir yüzü ortadaki kareye tut!', 'warn');
+        return;
+      }
+      const centerColor = lastObsCodes[4];
+      const detectedFace = CENTER_TO_FACE[centerColor];
+      if (!detectedFace) {
+        showToast('Merkez renk net okunamadı; ışığı kontrol edip tekrar dene.', 'warn');
+        return;
+      }
+      captureFaceToMemory(detectedFace);
+      if (document.getElementById('chkAutoOrient').checked) {
+        orient3DToFace(detectedFace);
+      }
+    }
+    let lastObsCodes = ['G','G','G','G','G','G','G','G','G'];
+
+    function updateScanBadge() {
+      const n = Object.values(scannedFaces).filter(Boolean).length;
+      document.getElementById('scanCountBadge').textContent = `${n}/3+ Tarandı`;
+      const lbls = { F: 'Ön (F)', U: 'Üst (U)', R: 'Sağ (R)' };
+      for (const f of ['F', 'U', 'R']) {
+        const btn = document.getElementById('btnScan' + f);
+        if (scannedFaces[f]) {
+          btn.textContent = `✓ ${lbls[f]}`;
+          btn.classList.add('border-emerald-400/70', 'bg-emerald-500/20');
+        } else {
+          btn.textContent = lbls[f];
+          btn.classList.remove('border-emerald-400/70', 'bg-emerald-500/20');
+        }
+      }
+    }
+
+    function captureFaceToMemory(face) {
+      if (!camActive) {
+        showToast('Önce kamerayı başlat veya küpü 3×3 kareye tut!', 'warn');
+        return;
+      }
+      const valid = lastObsCodes.map((c, i) => c === '?' ? cubeMemory[face][i] : c);
+      cubeMemory[face] = valid;
+      memVersion++;
+      if (typeof workerCallbacks !== 'undefined') workerCallbacks.clear();
+      if (typeof workerBusy !== 'undefined') workerBusy = false;
+      scannedFaces[face] = true;
+      updateScanBadge();
+      applyMemoryTo3DCube();
+      moveHistory = [];
+      updateHistoryUI();
+      const faceNames = FACE_LABEL_TR;
+      const done = Object.values(scannedFaces).filter(Boolean).length;
+      showToast(`${faceNames[face]} yüzü kaydedildi (${done}/3). ${done === 3 ? 'Artık canlı takip hazır!' : 'Diğer yüzü göster.'}`, 'success');
+      playClick(520, 0.06, 0.07);
+    }
+
+    function countFrontMatch(frontArr, observedCodes) {
+      let m = 0;
+      for (let i = 0; i < 9; i++) {
+        if (observedCodes[i] !== '?' && frontArr[i] === observedCodes[i]) m++;
+      }
+      return m;
+    }
+
+    // BFS Depth Search: Finds shortest move sequence (depth 1..maxDepth) matching observed front face
+    // Time-budgeted so mobile UI NEVER freezes!
+    function depthSearchMatch(baseMem, observedCodes, maxDepth = 3, hintMove = null) {
+      const curScore = countFrontMatch(baseMem.F, observedCodes);
+      if (curScore === 9) return { moves: [], score: 9, depth: 0 };
+
+      // Fast path: check Depth 1 with optical flow hint first
+      if (hintMove) {
+        const nextMem = applyMoveToMemory(baseMem, hintMove);
+        const sc = countFrontMatch(nextMem.F, observedCodes);
+        if (sc >= 8) return { moves: [hintMove], score: sc, depth: 1 };
+      }
+
+      const tLimit = performance.now() + 14; // Hard 14ms cap = ZERO lag!
+      const effectiveDepth = Math.min(maxDepth, 4); // Caps real-time BFS safely for 60fps
+      const queue = [{ state: baseMem, path: [] }];
+      let best = { moves: [], score: curScore, depth: 0 };
+      let explored = 0;
+
+      while (queue.length > 0 && performance.now() < tLimit && explored < 650) {
+        const node = queue.shift();
+        if (node.path.length >= effectiveDepth) continue;
+        const lastFace = node.path.length > 0 ? node.path[node.path.length - 1][0] : '';
+
+        for (const mv of ALL_MOVES) {
+          if (mv[0] === lastFace) continue; // prune redundant same-face moves
+          const ns = applyMoveToMemory(node.state, mv);
+          const path = [...node.path, mv];
+          const sc = countFrontMatch(ns.F, observedCodes);
+          explored++;
+          if (sc > best.score || (sc === best.score && path.length < best.depth)) {
+            best = { moves: path, score: sc, depth: path.length };
+          }
+          if (sc === 9) return best;
+          if (path.length < effectiveDepth) queue.push({ state: ns, path });
+        }
+      }
+      return best;
+    }
+
+    // =========================================================================
+    // 2B. DEDICATED WEB WORKER: ULTRA-FAST Uint8Array(54) IDDFS DEPTH ENGINE (1..6)
+    //     Runs completely off main thread so 3D + Camera stay locked at 60 FPS!
+    // =========================================================================
+    const FACES_ORDER = ['U', 'D', 'F', 'B', 'L', 'R'];
+    const CODE_TO_INT = { W:0, Y:1, G:2, B:3, O:4, R:5, '?':255 };
+    const INT_TO_CODE = ['W','Y','G','B','O','R'];
+
+    function packMemory(mem) {
+      const arr = new Uint8Array(54);
+      let idx = 0;
+      for (const f of FACES_ORDER) {
+        for (let i = 0; i < 9; i++) arr[idx++] = CODE_TO_INT[mem[f][i]] ?? 255;
+      }
+      return arr;
+    }
+
+    let depthWorker = null;
+    let workerBusy = false;
+    let workerReqId = 0;
+    const workerCallbacks = new Map();
+
+    try {
+      const workerScript = `
+        const ALL_MOVES = ['U',"U'",'D',"D'",'L',"L'",'R',"R'",'F',"F'",'B',"B'"];
+        const FACE_ID   = [ 0,  0,   1,  1,   4,  4,   5,  5,   2,  2,   3,  3 ];
+        const OPP_FACE  = [ 1, 0, 3, 2, 5, 4 ]; // U<->D, F<->B, L<->R
+
+        // Precompute exact 54-sticker permutation table for all 12 moves
+        function buildPerms() {
+          const base = new Uint8Array(54);
+          for (let i = 0; i < 54; i++) base[i] = i;
+
+          function rotFace(a, off) {
+            const p0=a[off+0],p1=a[off+1],p2=a[off+2],p3=a[off+3],p4=a[off+4],p5=a[off+5],p6=a[off+6],p7=a[off+7],p8=a[off+8];
+            a[off+0]=p6;a[off+1]=p3;a[off+2]=p0;a[off+3]=p7;a[off+4]=p4;a[off+5]=p1;a[off+6]=p8;a[off+7]=p5;a[off+8]=p2;
+          }
+          function cw(a, f) {
+            const b = new Uint8Array(a);
+            let t0,t1,t2;
+            // Offsets: U=0, D=9, F=18, B=27, L=36, R=45
+            if (f === 'U') {
+              rotFace(b,0);
+              t0=b[18];t1=b[19];t2=b[20];
+              b[18]=b[45];b[19]=b[46];b[20]=b[47];
+              b[45]=b[27];b[46]=b[28];b[47]=b[29];
+              b[27]=b[36];b[28]=b[37];b[29]=b[38];
+              b[36]=t0;b[37]=t1;b[38]=t2;
+            } else if (f === 'D') {
+              rotFace(b,9);
+              t0=b[24];t1=b[25];t2=b[26];
+              b[24]=b[42];b[25]=b[43];b[26]=b[44];
+              b[42]=b[33];b[43]=b[34];b[44]=b[35];
+              b[33]=b[51];b[34]=b[52];b[35]=b[53];
+              b[51]=t0;b[52]=t1;b[53]=t2;
+            } else if (f === 'F') {
+              rotFace(b,18);
+              t0=b[6];t1=b[7];t2=b[8];
+              b[6]=b[44];b[7]=b[41];b[8]=b[38];
+              b[44]=b[11];b[41]=b[10];b[38]=b[9];
+              b[11]=b[45];b[10]=b[48];b[9]=b[51];
+              b[45]=t0;b[48]=t1;b[51]=t2;
+            } else if (f === 'B') {
+              rotFace(b,27);
+              t0=b[0];t1=b[1];t2=b[2];
+              b[0]=b[47];b[1]=b[50];b[2]=b[53];
+              b[47]=b[17];b[50]=b[16];b[53]=b[15];
+              b[17]=b[42];b[16]=b[39];b[15]=b[36];
+              b[42]=t0;b[39]=t1;b[36]=t2;
+            } else if (f === 'R') {
+              rotFace(b,45);
+              t0=b[2];t1=b[5];t2=b[8];
+              b[2]=b[20];b[5]=b[23];b[8]=b[26];
+              b[20]=b[11];b[23]=b[14];b[26]=b[17];
+              b[11]=b[33];b[14]=b[30];b[17]=b[27];
+              b[33]=t0;b[30]=t1;b[27]=t2;
+            } else if (f === 'L') {
+              rotFace(b,36);
+              t0=b[0];t1=b[3];t2=b[6];
+              b[0]=b[35];b[3]=b[32];b[6]=b[29];
+              b[35]=b[9];b[32]=b[12];b[29]=b[15];
+              b[9]=b[18];b[12]=b[21];b[15]=b[24];
+              b[18]=t0;b[21]=t1;b[24]=t2;
+            }
+            return b;
+          }
+          const perms = [];
+          for (const mv of ALL_MOVES) {
+            const f = mv[0];
+            let p = cw(base, f);
+            if (mv.length === 2) { p = cw(p, f); p = cw(p, f); }
+            perms.push(p);
+          }
+          return perms;
+        }
+
+        const PERMS = buildPerms();
+
+        // Pre-allocate state stack for zero-GC recursion (max depth 8)
+        const stack = Array.from({ length: 8 }, () => new Uint8Array(54));
+        const pathBuf = new Uint8Array(8);
+
+        function scoreFront(state, target) {
+          let m = 0;
+          // Front face is offset 18..26
+          for (let i = 0; i < 9; i++) {
+            const tv = target[i];
+            if (tv !== 255 && state[18 + i] === tv) m++;
+          }
+          return m;
+        }
+
+        self.onmessage = (e) => {
+          const { id, startState, targetFront, maxDepth, budgetMs } = e.data;
+          const t0 = performance.now();
+          stack[0].set(startState);
+          let bestScore = scoreFront(stack[0], targetFront);
+          let bestMoves = [];
+          let bestDepth = 0;
+          let nodes = 0;
+          let aborted = false;
+
+          function dfs(depth, limit, lastFace, prevFace) {
+            if (aborted) return false;
+            if ((nodes & 2047) === 0 && performance.now() - t0 > budgetMs) {
+              aborted = true;
+              return false;
+            }
+            if (depth === limit) {
+              nodes++;
+              const sc = scoreFront(stack[depth], targetFront);
+              if (sc > bestScore || (sc === bestScore && depth < bestDepth)) {
+                bestScore = sc;
+                bestDepth = depth;
+                bestMoves = [];
+                for (let k = 0; k < depth; k++) bestMoves.push(ALL_MOVES[pathBuf[k]]);
+              }
+              return sc === 9;
+            }
+            const cur = stack[depth];
+            const nxt = stack[depth + 1];
+            for (let m = 0; m < 12; m++) {
+              const fId = FACE_ID[m];
+              if (fId === lastFace) continue;
+              // Commutative opposite-face pruning (avoid U D and D U duplicate)
+              if (lastFace !== -1 && fId === OPP_FACE[lastFace] && fId < lastFace) continue;
+              if (prevFace !== -1 && fId === prevFace && fId === OPP_FACE[lastFace]) continue;
+
+              const p = PERMS[m];
+              for (let i = 0; i < 54; i++) nxt[i] = cur[p[i]];
+              pathBuf[depth] = m;
+              if (dfs(depth + 1, limit, fId, lastFace)) return true;
+            }
+            return false;
+          }
+
+          let maxReached = 0;
+          for (let d = 1; d <= maxDepth; d++) {
+            maxReached = d;
+            if (dfs(0, d, -1, -1)) break;
+            if (aborted) break;
+          }
+          self.postMessage({
+            id,
+            moves: bestMoves,
+            score: bestScore,
+            depth: bestDepth || maxReached,
+            nodes,
+            ms: Number((performance.now() - t0).toFixed(2))
+          });
+        };
+      `;
+      const blob = new Blob([workerScript], { type: 'application/javascript' });
+      depthWorker = new Worker(URL.createObjectURL(blob));
+      depthWorker.onmessage = (e) => {
+        const cb = workerCallbacks.get(e.data.id);
+        workerCallbacks.delete(e.data.id);
+        workerBusy = false;
+        if (cb) cb(e.data);
+      };
+    } catch (err) {
+      console.warn('Web Worker oluşturulamadı, ana iş parçacığı BFS kullanılacak:', err);
+    }
+
+    function runDepthEngineAsync(baseMem, obsCodes, maxDepth = 6, budgetMs = 120) {
+      return new Promise((resolve) => {
+        if (!depthWorker) {
+          const t0 = performance.now();
+          const res = depthSearchMatch(baseMem, obsCodes, Math.min(maxDepth, 4), null);
+          resolve({ ...res, nodes: 0, ms: Number((performance.now() - t0).toFixed(2)) });
+          return;
+        }
+        if (workerBusy) { resolve(null); return; }
+        workerBusy = true;
+        const id = ++workerReqId;
+        workerCallbacks.set(id, resolve);
+        const target = new Uint8Array(9);
+        for (let i = 0; i < 9; i++) target[i] = CODE_TO_INT[obsCodes[i]] ?? 255;
+        depthWorker.postMessage({
+          id,
+          startState: packMemory(baseMem),
+          targetFront: target,
+          maxDepth,
+          budgetMs
+        });
+      });
+    }
+
+
+    // =========================================================================
+    // 3. THREE.JS 3D RUBIK'S CUBE ENGINE
+    // =========================================================================
+    const cubeWrap = document.getElementById('cubeCanvasWrap');
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    cubeWrap.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.78));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 0.85);
+    keyLight.position.set(6, 9, 8); scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.35);
+    rimLight.position.set(-7, -4, -6); scene.add(rimLight);
+
+    const THREE_HEX = { W:0xf8fafc, Y:0xfacc15, G:0x22c55e, B:0x3b82f6, R:0xef4444, O:0xf97316, CORE:0x111827 };
+    const cubeRoot = new THREE.Group(); scene.add(cubeRoot);
+    const activePivot = new THREE.Group(); cubeRoot.add(activePivot);
+
+    let cubies = [];
+    const coreMat = new THREE.MeshStandardMaterial({ color: THREE_HEX.CORE, roughness: 0.5, metalness: 0.15 });
+    const sharedGeom = new THREE.BoxGeometry(0.94, 0.94, 0.94);
+    const sharedEdges = new THREE.EdgesGeometry(sharedGeom);
+    const sharedLineMat = new THREE.LineBasicMaterial({ color: 0x05080f, transparent: true, opacity: 0.88 });
+    const smat = (h) => new THREE.MeshStandardMaterial({ color: h, roughness: 0.22, metalness: 0.06 });
+
+    function buildCube() {
+      while (activePivot.children.length > 0) activePivot.remove(activePivot.children[0]);
+      cubies.forEach(c => cubeRoot.remove(c));
+      cubies = [];
+      activePivot.rotation.set(0, 0, 0);
+      for (let x = -1; x <= 1; x++) {
+        for (let y = -1; y <= 1; y++) {
+          for (let z = -1; z <= 1; z++) {
+            const mats = [
+              x === 1 ? smat(THREE_HEX.R) : coreMat,
+              x === -1 ? smat(THREE_HEX.O) : coreMat,
+              y === 1 ? smat(THREE_HEX.W) : coreMat,
+              y === -1 ? smat(THREE_HEX.Y) : coreMat,
+              z === 1 ? smat(THREE_HEX.G) : coreMat,
+              z === -1 ? smat(THREE_HEX.B) : coreMat
+            ];
+            const mesh = new THREE.Mesh(sharedGeom, mats);
+            mesh.position.set(x, y, z);
+            mesh.add(new THREE.LineSegments(sharedEdges, sharedLineMat));
+            cubeRoot.add(mesh); cubies.push(mesh);
+          }
+        }
+      }
+    }
+
+    const MOVE_DEFS = {
+      U:{axis:'y',layer:1,angle:-Math.PI/2},"U'":{axis:'y',layer:1,angle:Math.PI/2},
+      D:{axis:'y',layer:-1,angle:Math.PI/2},"D'":{axis:'y',layer:-1,angle:-Math.PI/2},
+      R:{axis:'x',layer:1,angle:-Math.PI/2},"R'":{axis:'x',layer:1,angle:Math.PI/2},
+      L:{axis:'x',layer:-1,angle:Math.PI/2},"L'":{axis:'x',layer:-1,angle:-Math.PI/2},
+      F:{axis:'z',layer:1,angle:-Math.PI/2},"F'":{axis:'z',layer:1,angle:Math.PI/2},
+      B:{axis:'z',layer:-1,angle:Math.PI/2},"B'":{axis:'z',layer:-1,angle:-Math.PI/2}
+    };
+
+    let camYaw = 0.52, camPitch = 0.40, camDist = 7.3;
+    let targetCamYaw = camYaw, targetCamPitch = camPitch;
+    function updateCameraPos() {
+      camera.position.set(camDist*Math.cos(camPitch)*Math.sin(camYaw), camDist*Math.sin(camPitch), camDist*Math.cos(camPitch)*Math.cos(camYaw));
+      camera.lookAt(0,0,0);
+    }
+    function resizeThree() {
+      const w = cubeWrap.clientWidth || 320, h = cubeWrap.clientHeight || 290;
+      camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h);
+    }
+
+    let isDragging = false, prevX = 0, prevY = 0, pinchDist = 0;
+    cubeWrap.addEventListener('pointerdown', (e) => { isDragging = true; prevX = e.clientX; prevY = e.clientY; cubeWrap.setPointerCapture(e.pointerId); });
+    cubeWrap.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      targetCamYaw -= (e.clientX - prevX) * 0.01;
+      targetCamPitch = Math.max(-1.25, Math.min(1.25, targetCamPitch + (e.clientY - prevY) * 0.01));
+      prevX = e.clientX; prevY = e.clientY;
+    });
+    cubeWrap.addEventListener('pointerup', () => isDragging = false);
+    cubeWrap.addEventListener('pointercancel', () => isDragging = false);
+    cubeWrap.addEventListener('wheel', (e) => { e.preventDefault(); camDist = Math.max(4.6, Math.min(12, camDist + e.deltaY * 0.004)); updateCameraPos(); }, { passive: false });
+    cubeWrap.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2) { isDragging = false; pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); }
+    }, { passive: true });
+    cubeWrap.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 2 && pinchDist > 0) {
+        const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        camDist = Math.max(4.6, Math.min(12, camDist - (d - pinchDist) * 0.015)); pinchDist = d; updateCameraPos();
+      }
+    }, { passive: true });
+
+    let moveHistory = [], moveQueue = [], isAnimating = false, activeAnim = null, partialState = null;
+
+    function attachLayer(axis, layer) {
+      activePivot.rotation.set(0,0,0); activePivot.updateMatrixWorld(true);
+      const sel = [];
+      for (const c of cubies) if (Math.round(c.position[axis]) === layer) { sel.push(c); activePivot.add(c); }
+      return sel;
+    }
+    function detachAndSnap(sel) {
+      activePivot.updateMatrixWorld(true);
+      for (const c of sel) {
+        cubeRoot.attach(c);
+        c.position.set(Math.round(c.position.x), Math.round(c.position.y), Math.round(c.position.z));
+        c.rotation.set(Math.round(c.rotation.x/(Math.PI/2))*(Math.PI/2), Math.round(c.rotation.y/(Math.PI/2))*(Math.PI/2), Math.round(c.rotation.z/(Math.PI/2))*(Math.PI/2));
+        c.updateMatrix();
+      }
+      activePivot.rotation.set(0,0,0);
+    }
+    function detachCancel(sel) {
+      activePivot.rotation.set(0,0,0); activePivot.updateMatrixWorld(true);
+      for (const c of sel) { cubeRoot.attach(c); c.position.set(Math.round(c.position.x), Math.round(c.position.y), Math.round(c.position.z)); }
+    }
+
+    function setPartialTurn(face, angleDeg) {
+      if (isAnimating || !MOVE_DEFS[face]) return;
+      if (Math.abs(angleDeg) < 1.2) { clearPartialTurn(); return; }
+      const targetRad = (angleDeg * Math.PI) / 180;
+      const b = document.getElementById('partialTurnBadge');
+      b.classList.remove('hidden'); b.textContent = `Kısmi (${face}): ${Math.round(angleDeg)}°`;
+      if (!partialState || partialState.face !== face) {
+        if (partialState) detachCancel(partialState.group);
+        partialState = { face, axis: MOVE_DEFS[face].axis, targetRad, currentRad: targetRad * 0.65, group: attachLayer(MOVE_DEFS[face].axis, MOVE_DEFS[face].layer) };
+      } else {
+        partialState.targetRad = targetRad;
+      }
+    }
+
+    function clearPartialTurn() {
+      if (partialState) { detachCancel(partialState.group); partialState = null; }
+      document.getElementById('partialTurnBadge').classList.add('hidden');
+      document.getElementById('partialAngleSlider').value = 0;
+      document.getElementById('partialAngleVal').textContent = '0°';
+    }
+
+    function commitPartialTurn() {
+      if (!partialState) return;
+      const { face, axis, targetRad, group } = partialState;
+      const deg = (targetRad * 180) / Math.PI;
+      if (Math.abs(deg) < 28) { clearPartialTurn(); playClick(200,0.03,0.03); return; }
+      const sign = targetRad >= 0 ? 1 : -1;
+      activePivot.rotation[axis] = sign * (Math.PI / 2);
+      detachAndSnap(group); partialState = null;
+      const mv = (Math.sign(MOVE_DEFS[face].angle) === sign) ? face : INV_MOVE[face];
+      cubeMemory = applyMoveToMemory(cubeMemory, mv); memVersion++;
+      syncMemoryUI();
+      recordMove(mv);
+      playClick(430,0.04,0.06);
+      document.getElementById('partialTurnBadge').classList.add('hidden');
+      document.getElementById('partialAngleSlider').value = 0;
+      document.getElementById('partialAngleVal').textContent = '0°';
+    }
+
+    function queueMove(notation, record = true, durationMs = 105) {
+      if (!MOVE_DEFS[notation]) return;
+      if (partialState) clearPartialTurn();
+      cubeMemory = applyMoveToMemory(cubeMemory, notation); memVersion++;
+      syncMemoryUI();
+      moveQueue.push({ notation, record, durationMs });
+      processQueue();
+    }
+
+    function processQueue() {
+      if (isAnimating || moveQueue.length === 0) return;
+      const next = moveQueue.shift();
+      const def = MOVE_DEFS[next.notation];
+      isAnimating = true;
+      activeAnim = { notation: next.notation, axis: def.axis, targetAngle: def.angle, startTime: performance.now(), duration: next.durationMs, group: attachLayer(def.axis, def.layer), record: next.record };
+      playClick(370, 0.032, 0.045);
+    }
+
+    function recordMove(m) { moveHistory.push(m); updateHistoryUI(); }
+
+    function updateHistoryUI() {
+      const tape = document.getElementById('historyTape');
+      document.getElementById('moveCountBadge').textContent = `${moveHistory.length} Hamle`;
+      document.getElementById('btnUndo').disabled = moveHistory.length === 0;
+      if (moveHistory.length === 0) {
+        tape.innerHTML = '<span class="text-xs text-slate-500 italic">Çözülmüş başlangıç (54 renk hafızada)</span>';
+        return;
+      }
+      tape.innerHTML = moveHistory.map((m, i) => `
+        <span class="px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold shrink-0 border ${
+          i === moveHistory.length - 1 ? 'bg-sky-500/25 border-sky-400/50 text-sky-200' : 'bg-slate-800/80 border-slate-700/70 text-slate-300'
+        }">${m}</span>`).join('');
+      tape.scrollLeft = tape.scrollWidth;
+    }
+
+    function resetAll() {
+      moveQueue = []; activeAnim = null; isAnimating = false;
+      clearPartialTurn();
+      cubeMemory = createSolvedMemory(); memVersion++; if (typeof workerCallbacks !== 'undefined') workerCallbacks.clear(); if (typeof workerBusy !== 'undefined') workerBusy = false;
+      syncMemoryUI();
+      buildCube();
+      moveHistory = [];
+      updateHistoryUI();
+      for (const k of ['F','U','R','L','D','B']) scannedFaces[k] = false; updateScanBadge(); lastCenterFace = null; centerStableCount = 0; document.getElementById('centerFacePill').textContent = 'Merkez: —';
+      document.getElementById('depthSolverStat').textContent = 'Çözücü: Hazır';
+      document.getElementById('matchBadge').textContent = 'Eşleşme: 9/9';
+      playClick(260, 0.05, 0.05);
+    }
+
+    function scrambleCube() {
+      const faces = ['U','D','L','R','F','B'], mods = ['', "'"];
+      let last = '';
+      for (let i = 0; i < 8; i++) {
+        let f; do { f = faces[Math.floor(Math.random()*6)]; } while (f === last);
+        last = f;
+        queueMove(f + mods[Math.floor(Math.random()*2)], true, 85);
+      }
+      showToast('Küp 8 hamleyle karıştırılıyor — hafıza senkron!', 'info');
+    }
+
+    function renderLoop(now) {
+      requestAnimationFrame(renderLoop);
+      camYaw += (targetCamYaw - camYaw) * 0.28;
+      camPitch += (targetCamPitch - camPitch) * 0.28;
+      updateCameraPos();
+      if (partialState && !isAnimating) {
+        partialState.currentRad += (partialState.targetRad - partialState.currentRad) * 0.48;
+        activePivot.rotation[partialState.axis] = partialState.currentRad;
+      }
+      if (activeAnim) {
+        const t = Math.min(1, (now - activeAnim.startTime) / activeAnim.duration);
+        activePivot.rotation[activeAnim.axis] = activeAnim.targetAngle * (1 - Math.pow(1 - t, 3));
+        if (t >= 1) {
+          activePivot.rotation[activeAnim.axis] = activeAnim.targetAngle;
+          detachAndSnap(activeAnim.group);
+          if (activeAnim.record) recordMove(activeAnim.notation);
+          activeAnim = null; isAnimating = false; processQueue();
+        }
+      }
+      renderer.render(scene, camera);
+    }
+
+    buildCube(); updateCameraPos(); resizeThree();
+    window.addEventListener('resize', resizeThree);
+    requestAnimationFrame(renderLoop);
+
+    // =========================================================================
+    // 4. CAMERA VISION ENGINE: MEDIAPIPE GPU HANDS + OPTICAL FLOW + DEPTH MATCH
+    // =========================================================================
+    const videoEl = document.getElementById('videoEl');
+    const overlayCanvas = document.getElementById('overlayCanvas');
+    const overlayCtx = overlayCanvas.getContext('2d');
+    const procCanvas = document.getElementById('procCanvas');
+    const procCtx = procCanvas.getContext('2d', { willReadFrequently: true });
+
+    let stream = null, camActive = false, facingMode = 'environment', visionRaf = null;
+    let prevGray = null, lastFrameTime = performance.now(), lastMoveTime = 0, fpsSmooth = 0;
+    let roiCenter = { x: 0.5, y: 0.5 }, roiSizeNorm = 0.58;
+    let handLandmarker = null, handAIReady = false, handAILoading = false, prevHands = null, lastVideoTime = -1;
+    let partialReleaseTimer = null, stableColorFrames = 0, lastStableSig = '';
+
+    async function loadMediaPipeHandAI() {
+      if (handAIReady || handAILoading) return;
+      handAILoading = true;
+      document.getElementById('aiEngineLabel').textContent = 'AI Yükleniyor...';
+      try {
+        const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+        const fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+        handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+          baseOptions: {
+            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+            delegate: 'GPU'
+          },
+          runningMode: 'VIDEO',
+          numHands: 2,
+          minHandDetectionConfidence: 0.45,
+          minHandPresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45
+        });
+        handAIReady = true;
+        document.getElementById('aiEngineLabel').textContent = 'El AI + Hafıza';
+        setStatus('GPU El AI + Depth Hafıza Aktif', 'ai');
+        showToast('MediaPipe GPU El Takibi devrede!', 'success');
+      } catch (e) {
+        document.getElementById('aiEngineLabel').textContent = 'Akış + Hafıza';
+        showToast('El AI çevrimdışı; hızlı Optik Akış + Hafıza devrede.', 'warn');
+      } finally { handAILoading = false; }
+    }
+
+    function rgbToHsv(r, g, b) {
+      r /= 255; g /= 255; b /= 255;
+      const max = Math.max(r,g,b), min = Math.min(r,g,b), d = max - min;
+      let h = 0; const s = max === 0 ? 0 : d / max;
+      if (d !== 0) {
+        if (max === r) h = ((g - b)/d + (g < b ? 6 : 0));
+        else if (max === g) h = ((b - r)/d + 2);
+        else h = ((r - g)/d + 4);
+        h *= 60;
+      }
+      return { h, s, v: max };
+    }
+
+    function classifyColor(r, g, b) {
+      const { h, s, v } = rgbToHsv(r, g, b);
+      if (s < 0.24 && v > 0.46) return 'W';
+      if (h >= 38 && h < 72 && s > 0.25) return 'Y';
+      if (h >= 72 && h < 168 && s > 0.22) return 'G';
+      if (h >= 168 && h < 262 && s > 0.22) return 'B';
+      if (h >= 14 && h < 38 && s > 0.28) return 'O';
+      if ((h >= 332 || h < 14) && s > 0.25) return 'R';
+      return '?';
+    }
+
+    async function startCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        document.getElementById('cameraFallbackMsg').textContent = 'Bu önizlemede kamera kapalı. Dosyayı GitHub Pages (https://) üzerinden açınca kamera + El AI tam hız çalışır.';
+        setStatus('Önizleme — Kamera kapalı', 'warn');
+        showToast('Önizlemede Depth Test veya U/D/L/R/F/B tuşlarını deneyebilirsin!', 'warn');
+        return;
+      }
+      try {
+        stopCamera();
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: facingMode }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, min: 30 } },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        videoEl.classList.toggle('back-cam', facingMode === 'environment');
+        videoEl.classList.remove('hidden');
+        document.getElementById('cameraPlaceholder').classList.add('hidden');
+        ['liveMovePill','aiEngineBadge','depthBadge','matchBadge'].forEach(id => document.getElementById(id).classList.remove('hidden'));
+        document.getElementById('btnToggleCamLabel').textContent = 'Durdur';
+        camActive = true; prevGray = null; prevHands = null;
+        setStatus('Kamera aktif — Canlı eşleştirme', 'live');
+        if (document.getElementById('chkHandAI').checked) loadMediaPipeHandAI();
+        visionLoop();
+      } catch (err) {
+        setStatus('Kamera izni reddedildi', 'error');
+        showToast('Kamera izni alınamadı.', 'error');
+      }
+    }
+
+    function stopCamera() {
+      if (visionRaf) { cancelAnimationFrame(visionRaf); visionRaf = null; }
+      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+      camActive = false; prevGray = null; prevHands = null;
+      if (partialReleaseTimer) { clearTimeout(partialReleaseTimer); partialReleaseTimer = null; }
+      clearPartialTurn();
+      stableColorFrames = 0; lastStableSig = '';
+      videoEl.srcObject = null; videoEl.classList.add('hidden');
+      document.getElementById('cameraPlaceholder').classList.remove('hidden');
+      ['liveMovePill','aiEngineBadge','depthBadge','matchBadge'].forEach(id => document.getElementById(id).classList.add('hidden'));
+      document.getElementById('btnToggleCamLabel').textContent = 'Başlat';
+      overlayCtx.clearRect(0,0,overlayCanvas.width,overlayCanvas.height);
+      setStatus('Kamera kapalı', 'idle');
+    }
+
+    const HAND_CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[0,9],[9,10],[10,11],[11,12],[0,13],[13,14],[14,15],[15,16],[0,17],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17]];
+
+    function visionLoop() {
+      if (!camActive) return;
+      visionRaf = requestAnimationFrame(visionLoop);
+      if (videoEl.readyState < 2) return;
+
+      const tStart = performance.now();
+      const dt = Math.min(100, Math.max(1, tStart - lastFrameTime));
+      lastFrameTime = tStart;
+      fpsSmooth = fpsSmooth * 0.8 + (1000 / dt) * 0.2;
+      document.getElementById('fpsBadge').textContent = `${Math.round(fpsSmooth)} FPS`;
+
+      const depthSel = document.getElementById('depthModeSelect').value;
+      const searchDepth = depthSel === 'auto' ? (fpsSmooth > 45 ? 3 : 2) : Number(depthSel);
+      document.getElementById('depthBadge').textContent = `Depth: ${depthSel === 'auto' ? `Oto (${searchDepth})` : searchDepth}`;
+
+      // 1. MediaPipe Hand Tracking
+      const handVotes = { U:0, D:0, L:0, R:0 }, handDrift = { U:0, D:0, L:0, R:0 };
+      let hands = [];
+      if (handAIReady && document.getElementById('chkHandAI').checked && videoEl.currentTime !== lastVideoTime) {
+        lastVideoTime = videoEl.currentTime;
+        try {
+          const res = handLandmarker.detectForVideo(videoEl, tStart);
+          if (res && res.landmarks && res.landmarks.length > 0) {
+            hands = res.landmarks;
+            let sx = 0, sy = 0;
+            for (const lm of hands) { sx += facingMode === 'environment' ? lm[9].x : (1 - lm[9].x); sy += lm[9].y; }
+            roiCenter.x += (Math.max(0.28, Math.min(0.72, sx / hands.length)) - roiCenter.x) * 0.25;
+            roiCenter.y += (Math.max(0.28, Math.min(0.72, sy / hands.length)) - roiCenter.y) * 0.25;
+
+            if (prevHands && prevHands.length === hands.length) {
+              for (let h = 0; h < hands.length; h++) {
+                for (const i of [4,8,12]) {
+                  const cx = facingMode === 'environment' ? hands[h][i].x : (1 - hands[h][i].x), cy = hands[h][i].y;
+                  const px = facingMode === 'environment' ? prevHands[h][i].x : (1 - prevHands[h][i].x), py = prevHands[h][i].y;
+                  const vx = (cx - px) * 1000 / dt, vy = (cy - py) * 1000 / dt;
+                  if (Math.hypot(vx, vy) > 0.35) {
+                    const rx = cx - roiCenter.x, ry = cy - roiCenter.y;
+                    if (ry < -0.05 && Math.abs(vx) > Math.abs(vy)) { handVotes.U += Math.abs(vx)*2.2; handDrift.U += vx; }
+                    else if (ry > 0.05 && Math.abs(vx) > Math.abs(vy)) { handVotes.D += Math.abs(vx)*2.2; handDrift.D += vx; }
+                    else if (rx < -0.04 && Math.abs(vy) > Math.abs(vx)) { handVotes.L += Math.abs(vy)*2.2; handDrift.L += vy; }
+                    else if (rx > 0.04 && Math.abs(vy) > Math.abs(vx)) { handVotes.R += Math.abs(vy)*2.2; handDrift.R += vy; }
+                  }
+                }
+              }
+            }
+            prevHands = hands.map(lm => lm.map(p => ({ x: p.x, y: p.y })));
+          } else prevHands = null;
+        } catch (_) {}
+      }
+
+      // 2. Optical Flow + 6-Color Front Face Read
+      const PW = 128, PH = 96;
+      if (procCanvas.width !== PW || procCanvas.height !== PH) { procCanvas.width = PW; procCanvas.height = PH; }
+      procCtx.save();
+      if (facingMode !== 'environment') { procCtx.translate(PW, 0); procCtx.scale(-1, 1); }
+      procCtx.drawImage(videoEl, 0, 0, PW, PH);
+      procCtx.restore();
+      const data = procCtx.getImageData(0,0,PW,PH).data;
+      const gray = new Float32Array(PW * PH);
+      for (let i = 0; i < PW * PH; i++) gray[i] = data[i*4]*0.299 + data[i*4+1]*0.587 + data[i*4+2]*0.114;
+
+      const boxPx = Math.floor(Math.min(PW, PH) * roiSizeNorm);
+      const bx0 = Math.max(0, Math.min(PW - boxPx, Math.floor(roiCenter.x * PW - boxPx / 2)));
+      const by0 = Math.max(0, Math.min(PH - boxPx, Math.floor(roiCenter.y * PH - boxPx / 2)));
+      const cell = boxPx / 3;
+      const rowFlow = [0,0,0], colFlow = [0,0,0], rowDX = [0,0,0], colDY = [0,0,0];
+      const obsCodes = [];
+
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          const sx = Math.floor(bx0 + c*cell + cell*0.22), sy = Math.floor(by0 + r*cell + cell*0.22);
+          const sw = Math.max(2, Math.floor(cell*0.56)), sh = Math.max(2, Math.floor(cell*0.56));
+          let sr=0, sg=0, sb=0, cnt=0, diff=0, gxW=0, gyW=0;
+          for (let y = sy; y < sy + sh; y++) {
+            for (let x = sx; x < sx + sw; x++) {
+              const idx = y*PW + x, p = idx*4;
+              sr += data[p]; sg += data[p+1]; sb += data[p+2]; cnt++;
+              if (prevGray && x>0 && x<PW-1 && y>0 && y<PH-1) {
+                const it = gray[idx] - prevGray[idx];
+                diff += Math.abs(it);
+                gxW -= it * (gray[idx+1] - gray[idx-1]);
+                gyW -= it * (gray[idx+PW] - gray[idx-PW]);
+              }
+            }
+          }
+          const code = classifyColor(sr/Math.max(1,cnt), sg/Math.max(1,cnt), sb/Math.max(1,cnt));
+          obsCodes.push(code);
+          camCells[r*3+c].style.backgroundColor = COLOR_HEX[code] || '#334155';
+          rowFlow[r] += (diff/Math.max(1,cnt))/3; colFlow[c] += (diff/Math.max(1,cnt))/3;
+          rowDX[r] += gxW/Math.max(1,cnt); colDY[c] += gyW/Math.max(1,cnt);
+        }
+      }
+      prevGray = gray;
+      lastObsCodes = obsCodes;
+      const cColor = obsCodes[4];
+      const cFace = CENTER_TO_FACE[cColor];
+      const cPill = document.getElementById('centerFacePill');
+      if (cFace) {
+        cPill.textContent = `Merkez: ${cFace}`;
+        cPill.style.borderColor = COLOR_HEX[cColor] || '#475569';
+        if (cFace === lastCenterFace) {
+          centerStableCount++;
+          if (centerStableCount === 12 && document.getElementById('chkAutoOrient').checked && !isAnimating) {
+            orient3DToFace(cFace);
+          }
+        } else {
+          lastCenterFace = cFace;
+          centerStableCount = 0;
+        }
+      } else {
+        cPill.textContent = 'Merkez: —';
+        cPill.style.borderColor = '#334155';
+        centerStableCount = 0;
+      }
+
+      // 3. Draw Overlay (Hands + Dynamic 3x3 Grid)
+      const ow = overlayCanvas.clientWidth || 320, oh = overlayCanvas.clientHeight || 240;
+      if (overlayCanvas.width !== ow || overlayCanvas.height !== oh) { overlayCanvas.width = ow; overlayCanvas.height = oh; }
+      overlayCtx.clearRect(0, 0, ow, oh);
+      const vSize = Math.min(ow, oh) * roiSizeNorm;
+      const vx0 = Math.max(0, Math.min(ow - vSize, roiCenter.x * ow - vSize / 2));
+      const vy0 = Math.max(0, Math.min(oh - vSize, roiCenter.y * oh - vSize / 2));
+      const vCell = vSize / 3;
+
+      overlayCtx.strokeStyle = hands.length > 0 ? 'rgba(56,189,248,0.9)' : 'rgba(248,250,252,0.65)';
+      overlayCtx.lineWidth = 2; overlayCtx.strokeRect(vx0, vy0, vSize, vSize);
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+        overlayCtx.strokeStyle = 'rgba(255,255,255,0.28)'; overlayCtx.lineWidth = 1;
+        overlayCtx.strokeRect(vx0 + c*vCell, vy0 + r*vCell, vCell, vCell);
+        overlayCtx.fillStyle = COLOR_HEX[obsCodes[r*3+c]] || '#334155';
+        overlayCtx.beginPath(); overlayCtx.arc(vx0 + c*vCell + vCell/2, vy0 + r*vCell + vCell/2, 6, 0, Math.PI*2);
+        overlayCtx.fill(); overlayCtx.strokeStyle = 'rgba(0,0,0,0.65)'; overlayCtx.lineWidth = 1.5; overlayCtx.stroke();
+      }
+      for (const lm of hands) {
+        overlayCtx.strokeStyle = 'rgba(52,211,153,0.85)'; overlayCtx.lineWidth = 2;
+        for (const [a,b] of HAND_CONN) {
+          overlayCtx.beginPath();
+          overlayCtx.moveTo((facingMode==='environment'?lm[a].x:1-lm[a].x)*ow, lm[a].y*oh);
+          overlayCtx.lineTo((facingMode==='environment'?lm[b].x:1-lm[b].x)*ow, lm[b].y*oh);
+          overlayCtx.stroke();
+        }
+      }
+
+      // 4. Sensor Fusion + Instant Partial Turn + Memory Depth Verification
+      const sens = Number(document.getElementById('sensitivitySlider').value);
+      const thresh = 28 - sens * 0.22;
+      const fused = [
+        { k:'U', s: rowFlow[0] + handVotes.U*7.5, d: handVotes.U>0.4 ? handDrift.U : rowDX[0], inv:false },
+        { k:'D', s: rowFlow[2] + handVotes.D*7.5, d: handVotes.D>0.4 ? handDrift.D : rowDX[2], inv:true },
+        { k:'L', s: colFlow[0] + handVotes.L*7.5, d: handVotes.L>0.4 ? handDrift.L : colDY[0], inv:false },
+        { k:'R', s: colFlow[2] + handVotes.R*7.5, d: handVotes.R>0.4 ? handDrift.R : colDY[2], inv:true }
+      ];
+      const np = (v) => Math.min(100, Math.round((v / Math.max(8, thresh * 1.35)) * 100));
+      document.getElementById('barU').style.width = `${np(fused[0].s)}%`;
+      document.getElementById('barD').style.width = `${np(fused[1].s)}%`;
+      document.getElementById('barL').style.width = `${np(fused[2].s)}%`;
+      document.getElementById('barR').style.width = `${np(fused[3].s)}%`;
+
+      fused.sort((a,b) => b.s - a.s);
+      const top = fused[0];
+      const curMatch = countFrontMatch(cubeMemory.F, obsCodes);
+      document.getElementById('matchBadge').textContent = `Eşleşme: ${curMatch}/9`;
+
+      if (!isAnimating && top.s > thresh * 0.55) {
+        const dir = top.d >= 0 ? 1 : -1;
+        const mSign = top.inv ? -dir : dir;
+        setPartialTurn(top.k, Math.max(-60, Math.min(60, (top.s / (thresh*1.25)) * 45 * mSign)));
+        if (top.s > thresh && tStart - lastMoveTime > 260) {
+          lastMoveTime = tStart;
+          const mv = mSign > 0 ? top.k : INV_MOVE[top.k];
+          document.getElementById('liveMovePill').textContent = `Hamle: ${mv}`;
+          clearPartialTurn();
+          queueMove(mv, true, 100);
+        }
+        if (partialReleaseTimer) clearTimeout(partialReleaseTimer);
+        partialReleaseTimer = setTimeout(() => { if (partialState) clearPartialTurn(); }, 220);
+      }
+
+      // Color-Memory Depth Verification (when cube settles and color differs from memory!)
+      const sig = obsCodes.join('');
+      if (sig === lastStableSig) stableColorFrames++;
+      else { lastStableSig = sig; stableColorFrames = 0; }
+
+      if (document.getElementById('chkDepthVerify').checked && !isAnimating && !workerBusy && stableColorFrames === 5 && curMatch < 7 && !obsCodes.includes('?') && tStart - lastMoveTime > 340) {
+        const targetDepth = depthSel === 'auto' ? 6 : Number(depthSel);
+        const snapVersion = memVersion;
+        runDepthEngineAsync(cubeMemory, obsCodes, targetDepth, 95).then((res) => {
+          if (memVersion !== snapVersion || isAnimating) return;
+          if (!res || res.moves.length === 0 || res.score < 8) return;
+          lastMoveTime = performance.now();
+          stableColorFrames = 0;
+          document.getElementById('depthSolverStat').textContent = `D=${res.depth} • ${res.ms}ms (${res.nodes} düğüm)`;
+          document.getElementById('liveMovePill').textContent = `Hafıza: ${res.moves.join(' ')}`;
+          res.moves.forEach(m => queueMove(m, true, 95));
+        });
+      }
+
+      document.getElementById('latencyBadge').textContent = `${(performance.now() - tStart).toFixed(1)} ms`;
+    }
+
+    // =========================================================================
+    // 5. BUTTON EVENTS
+    // =========================================================================
+    document.getElementById('btnAutoScanFace').addEventListener('click', autoScanCurrentFace);
+    document.getElementById('btnScanF').addEventListener('click', () => captureFaceToMemory('F'));
+    document.getElementById('btnScanU').addEventListener('click', () => captureFaceToMemory('U'));
+    document.getElementById('btnScanR').addEventListener('click', () => captureFaceToMemory('R'));
+    document.getElementById('btnStartCamHero').addEventListener('click', startCamera);
+    document.getElementById('btnToggleCam').addEventListener('click', () => camActive ? stopCamera() : startCamera());
+    document.getElementById('btnFlipCam').addEventListener('click', () => {
+      facingMode = facingMode === 'environment' ? 'user' : 'environment';
+      if (camActive) startCamera(); else showToast(`Kamera: ${facingMode==='environment'?'Arka':'Ön'}`, 'info');
+    });
+    document.getElementById('btnZeroLock').addEventListener('click', () => { roiCenter = { x:0.5, y:0.5 }; resetAll(); showToast('Hafıza ve 3D sıfır noktasına kilitlendi.', 'success'); });
+    document.getElementById('chkHandAI').addEventListener('change', (e) => { if (e.target.checked && camActive && !handAIReady) loadMediaPipeHandAI(); });
+    document.getElementById('btnAudioToggle').addEventListener('click', (e) => {
+      soundEnabled = !soundEnabled;
+      e.currentTarget.innerHTML = `<i data-lucide="${soundEnabled ? 'volume-2' : 'volume-x'}" class="w-4 h-4"></i>`;
+      if (window.lucide) lucide.createIcons();
+    });
+    document.getElementById('btnResetAll').addEventListener('click', resetAll);
+    document.getElementById('btnSolveReset').addEventListener('click', resetAll);
+    document.getElementById('btnScramble').addEventListener('click', scrambleCube);
+    document.getElementById('btnResetView').addEventListener('click', () => { targetCamYaw = 0.52; targetCamPitch = 0.40; camDist = 7.3; });
+
+    // Depth Solver Demo Button (runs true off-thread Web Worker IDDFS engine!)
+    document.getElementById('btnTestDepth').addEventListener('click', async () => {
+      const testMoves = ['R', 'U', "F'"];
+      let simulated = cloneMemory(cubeMemory);
+      testMoves.forEach(m => simulated = applyMoveToMemory(simulated, m));
+      for (let i = 0; i < 9; i++) camCells[i].style.backgroundColor = COLOR_HEX[simulated.F[i]];
+      document.getElementById('depthSolverStat').textContent = 'Worker taranıyor...';
+      const maxD = Number(document.getElementById('depthModeSelect').value) || 6;
+      const snapVersion = memVersion;
+      const found = await runDepthEngineAsync(cubeMemory, simulated.F, maxD, 200);
+      if (!found || memVersion !== snapVersion) return;
+      document.getElementById('depthSolverStat').textContent = `D=${found.depth} • ${found.ms}ms • ${found.nodes} düğüm`;
+      document.getElementById('matchBadge').textContent = `Eşleşme: ${found.score}/9`;
+      found.moves.forEach(m => queueMove(m, true, 140));
+      showToast(`Worker IDDFS (D=${found.depth}, ${found.ms} ms): ${found.moves.join(' ')}`, 'success');
+    });
+
+    document.getElementById('btnUndo').addEventListener('click', () => {
+      if (moveHistory.length === 0 || isAnimating) return;
+      const last = moveHistory.pop();
+      updateHistoryUI();
+      queueMove(INV_MOVE[last], false, 110);
+    });
+    document.querySelectorAll('.move-btn').forEach(btn => btn.addEventListener('click', () => queueMove(btn.dataset.move, true, 115)));
+
+    const partialSlider = document.getElementById('partialAngleSlider');
+    const partialVal = document.getElementById('partialAngleVal');
+    const previewFaceSelect = document.getElementById('previewFaceSelect');
+    partialSlider.addEventListener('input', () => { const deg = Number(partialSlider.value); partialVal.textContent = `${deg}°`; setPartialTurn(previewFaceSelect.value, deg); });
+    previewFaceSelect.addEventListener('change', () => { const deg = Number(partialSlider.value); if (Math.abs(deg) >= 1) setPartialTurn(previewFaceSelect.value, deg); });
+    document.getElementById('btnCommitPartial').addEventListener('click', commitPartialTurn);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      const k = e.key.toUpperCase();
+      if (['U','D','L','R','F','B'].includes(k)) queueMove(e.shiftKey ? k+"'" : k, true, 105);
+    });
+  </script>
+</body>
+</html>

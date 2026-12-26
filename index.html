@@ -12,7 +12,7 @@ button{margin:3px;padding:11px 14px;border:0;border-radius:8px;background:#33507
 </style></head><body>
 <canvas id="cam" width="480" height="640"></canvas>
 <div id="msg">1) Kamerayı aç.</div>
-<button id="bCam">Kamerayı aç</button><button id="bCal">Renk kaydet</button><button id="bGo">Takibi başlat</button><button id="bUndo">Geri al</button><button id="bReset">Sıfırla</button>
+<button id="bCam">Kamerayı aç</button><button id="bCal">Renk kaydet</button><button id="bGo">Takibi başlat</button><button id="bAuto">Oto AI: kapalı</button><button id="bUndo">Geri al</button><button id="bReset">Sıfırla</button>
 <canvas id="three"></canvas>
 <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script>
@@ -74,8 +74,37 @@ const QUADS=[[1,3,0,2],[2,0,5,4],[0,3,6,5]]; // U, F, R: sol ust, sag ust, sag a
 function points(){const out=[];for(const Q of QUADS){const [a,b,c,d]=Q.map(i=>[P[i][0]*cam.width,P[i][1]*cam.height]);
   for(let r=0;r<3;r++)for(let k=0;k<3;k++){const u=(k+.5)/3,v=(r+.5)/3;out.push([0,1].map(j=>(a[j]*(1-u)+b[j]*u)*(1-v)+(d[j]*(1-u)+c[j]*u)*v));}}return out;}
 function sample([x,y]){const d=ctx.getImageData(x-4,y-4,9,9).data,ch=[[],[],[]];for(let i=0;i<d.length;i+=4)for(let j=0;j<3;j++)ch[j].push(d[i+j]);
-  return lab(...ch.map(a=>a.sort((m,n)=>m-n)[40]));}
-const classify=c=>ORDER.reduce((b,k)=>ciede2000(c,ref[k])<ciede2000(c,ref[b])?k:b,'W');
+  const rgb=ch.map(a=>a.sort((m,n)=>m-n)[40]),out=lab(...rgb);out.rgb=rgb;return out;}
+let TURQ=lab(0,170,190);
+const dist=(c,k)=>Math.min(ciede2000(c,ref[k]),k==='B'?ciede2000(c,TURQ):999);
+const classify=c=>ORDER.reduce((b,k)=>dist(c,k)<dist(c,b)?k:b,'W');
+/* Oto AI: kupun durumunu bildigi icin her karenin hangi renk olmasi gerektigini de bilir, isiga gore renkleri gunceller. */
+let auto=false,smp=[],tick=0;
+const blend=(k,c,a)=>{ref[k]=ref[k].map((v,i)=>v*(1-a)+c[i]*a);};
+const NOM={Y:[220,200,30],O:[235,100,20],B:[20,70,170],T:[0,170,190]};
+let gain=[1,1,1],seen={};
+const lit=c=>lab(...c.map((v,j)=>Math.min(255,v*gain[j])));
+const measure=list=>[0,1,2].map(j=>list.map(c=>c.rgb[j]).sort((a,b)=>a-b)[list.length>>1]/225);
+/* henuz gorulmeyen renkler isikla birlikte kayar */
+function relight(){if(!seen.Y)ref.Y=lit(NOM.Y);if(!seen.O)ref.O=lit(NOM.O);if(!seen.B){ref.B=lit(NOM.B);TURQ=lit(NOM.T);}}
+function learn(obs){const want=view(model);
+  if(!tracking){ // cozulmus kup: her yuz tek renk olmali
+    if(!want.every((c,i)=>c===want[i-i%9])){if(diff(want,obs)<=1){tracking=true;say('Oto AI takibe devam ediyor.');}return;}
+    const mid=[0,9,18].map(o=>[0,1,2].map(j=>smp.slice(o,o+9).map(c=>c[j]).sort((a,b)=>a-b)[4]));
+    const even=mid.every((m,f)=>smp.slice(f*9,f*9+9).filter(c=>ciede2000(c,m)<12).length>=8);
+    const apart=mid.every((m,f)=>ciede2000(m,mid[(f+1)%3])>20);
+    const chroma=mid.map(m=>Math.hypot(m[1],m[2]));
+    // beyaz en soluk yuz (sari isikta bile), solda yesil, sagda kirmizi olmali
+    const white=chroma[0]<45&&chroma[0]<chroma[1]&&chroma[0]<chroma[2]&&mid[1][1]<-15&&mid[2][1]>25;
+    if(even&&apart&&white){mid.forEach((m,f)=>blend(want[f*9],m,1));
+      gain=measure(smp.slice(0,9));seen={};relight();save();tracking=true;hist=[];same=0;say('Oto AI renkleri öğrendi, takip başladı.');}
+  }else if(diff(want,obs)<=3){
+    const white=smp.filter((c,i)=>want[i]==='W'&&obs[i]==='W');
+    if(white.length>=3){const m=measure(white);gain=gain.map((g,k)=>g*.8+m[k]*.2);relight();}
+    want.forEach((c,i)=>{if(obs[i]!==c||dist(smp[i],c)>=12)return;
+      if(c==='B'&&ciede2000(smp[i],TURQ)<ciede2000(smp[i],ref.B))TURQ=TURQ.map((v,k)=>v*.9+smp[i][k]*.1);else blend(c,smp[i],.1);seen[c]=true;});
+  }
+}
 let drag=-1,hist=[],undo=[];
 const mode=h=>h[0].map((_,i)=>{const n={};let b=h[h.length-1][i];for(const r of h){n[r[i]]=(n[r[i]]||0)+1;if(n[r[i]]>(n[b]||0))b=r[i];}return b;});
 function pos(e){const r=cam.getBoundingClientRect(),s=Math.min(r.width/cam.width,r.height/cam.height);
@@ -105,14 +134,15 @@ function frame(t){requestAnimationFrame(frame);animate(Math.min(.05,(t-prev)/100
   if(!on||video.readyState<2)return;
   if(cam.width!==video.videoWidth){cam.width=video.videoWidth;cam.height=video.videoHeight;}
   ctx.drawImage(video,0,0);
-  const pts=points();hist.push(pts.map(p=>classify(sample(p))));if(hist.length>7)hist.shift();
+  const pts=points();smp=pts.map(sample);hist.push(smp.map(classify));if(hist.length>7)hist.shift();
   const obs=mode(hist);
   ctx.lineWidth=2;ctx.strokeStyle='#fff';
   for(const Q of QUADS){ctx.beginPath();Q.forEach(i=>ctx.lineTo(P[i][0]*cam.width,P[i][1]*cam.height));ctx.closePath();ctx.stroke();}
   pts.forEach(([x,y],i)=>{ctx.fillStyle=CSS[obs[i]];ctx.beginPath();ctx.arc(x,y,7,0,7);ctx.fill();ctx.stroke();});
   for(const p of P){ctx.beginPath();ctx.arc(p[0]*cam.width,p[1]*cam.height,12,0,7);ctx.stroke();}
-  if(!tracking)return;
   const key=obs.join('');same=key===last?same+1:1;last=key;
+  if(auto&&drag<0&&calib<0&&++tick%8===0&&(!tracking||same>=4))learn(obs);
+  if(!tracking)return;
   if(same===4&&[4,13,22].some(i=>obs[i]!==view(model)[i]))say('Merkezler uymuyor. Beyaz üstte, yeşil solda, kırmızı sağda tut.');
   else if(same===4){const found=solve(model,obs);
     if(found.length)undo.push(model);
@@ -131,5 +161,6 @@ $('bGo').onclick=()=>{if(!on)return say('Önce kamerayı aç.');const obs=points
   if(d>3)return say(d+' kare uymuyor. Köşeleri ve tutuşu kontrol et.');tracking=true;calib=-1;same=0;say('Takip başladı. Küpü aynı yönde tut, katmanları çevir.');};
 const stop=()=>{if(anim){meshes.forEach(m=>scene.add(m));scene.remove(anim.g);anim=null;}queue=[];};
 $('bUndo').onclick=()=>{if(!undo.length)return say('Geri alınacak hamle yok.');stop();model=undo.pop();shown=model;paint();tracking=false;say('Geri alındı. Küpü düzeltip Takibi başlat.');};
-$('bReset').onclick=()=>{stop();undo=[];hist=[];model=newCube();shown=newCube();queue=[];tracking=false;calib=-1;paint();say('Sıfırlandı. Çözülmüş küple başla.');};
+$('bAuto').onclick=()=>{auto=!auto;$('bAuto').textContent='Oto AI: '+(auto?'açık':'kapalı');if(auto)say('Köşeleri küpe oturt. Beyaz üstte, yeşil solda, kırmızı sağda sabit tut.');};
+$('bReset').onclick=()=>{stop();undo=[];hist=[];TURQ=lab(0,170,190);gain=[1,1,1];seen={};model=newCube();shown=newCube();queue=[];tracking=false;calib=-1;paint();say('Sıfırlandı. Çözülmüş küple başla.');};
 </script></body></html>
